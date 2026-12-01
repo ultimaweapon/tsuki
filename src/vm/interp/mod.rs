@@ -1,7 +1,7 @@
 use super::{
-    F2Ieq, LEnum, LTnum, OP_CALL, OP_RETURN, floatforloop, forprep, lessequalothers,
-    lessthanothers, luaV_concat, luaV_equalobj, luaV_finishget, luaV_finishset, luaV_idiv,
-    luaV_mod, luaV_modf, luaV_objlen, luaV_shiftl, luaV_tointegerns, pushclosure,
+    F2Ieq, LEnum, LTnum, OP_CALL, OP_RETURN, floatforloop, lessequalothers, lessthanothers,
+    luaV_concat, luaV_equalobj, luaV_finishget, luaV_finishset, luaV_idiv, luaV_mod, luaV_modf,
+    luaV_objlen, luaV_shiftl, luaV_tointegerns, pushclosure,
 };
 use crate::ldo::{
     call_fp, luaD_call, luaD_poscall, luaD_precall, luaD_pretailcall, setup_lua_ci,
@@ -191,8 +191,8 @@ unsafe fn dispatch<A>(
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
         unhandled, // OP_CALL
         unhandled, unhandled, // OP_RETURN
-        unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
-        closure, // OP_CLOSURE
+        unhandled, unhandled, unhandled, forprep, // OP_FORPREP
+        unhandled, unhandled, unhandled, unhandled, closure, // OP_CLOSURE
         unhandled, varargprep, // OP_VARARGPREP
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
@@ -309,6 +309,28 @@ unsafe fn newtable<A>(
 
     // Load new base.
     let base = cx.load_base();
+
+    next!(cx, base, pc, i)
+}
+
+unsafe fn forprep<A>(
+    cx: &mut Context<A>,
+    base: *mut StackValue<A>,
+    mut pc: *const u32,
+    i: u32,
+) -> Status {
+    let td = cx.td;
+    let ci = cx.ci;
+    let ra = base.offset((i >> 7 & !(!(0u32) << 8)) as isize);
+
+    td.top.set(td.stack.get().add((*ci).top.get()));
+    cx.set_pc(pc);
+
+    match super::forprep(td, ra) {
+        Ok(true) => pc = pc.offset(((i >> 7 + 8 & !(!(0u32) << 8 + 8 + 1)) as i32 + 1) as isize),
+        Ok(false) => (),
+        Err(e) => return Status::error(e),
+    }
 
     next!(cx, base, pc, i)
 }
