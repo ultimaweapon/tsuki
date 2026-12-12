@@ -50,6 +50,7 @@ pub async unsafe fn run<A>(
             ci,
             f,
             p,
+            k: (*p).k,
             base: unsafe { stack.add((*ci).func + 1) },
         };
 
@@ -181,8 +182,8 @@ unsafe fn dispatch<A>(
         loadi,      // OP_LOADI
         loadf,      // OP_LOADF
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
-        unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
-        newtable, // OP_NEWTABLE
+        unhandled, unhandled, unhandled, unhandled, unhandled, settable, // OP_SETTABLE
+        unhandled, unhandled, newtable, // OP_NEWTABLE
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
@@ -220,7 +221,7 @@ macro_rules! next {
 #[cfg(not(unstable_feature))]
 macro_rules! next {
     ($cx:ident, $base:ident, $pc:ident, $i:ident) => {
-        Status::Handled($pc)
+        Status::handled($pc)
     };
 }
 
@@ -265,6 +266,56 @@ unsafe fn loadf<A>(
 
     (*ra).tt_ = 3 | 1 << 4;
     (*ra).value_.n = (b as f64).into();
+
+    next!(cx, base, pc, i)
+}
+
+unsafe fn settable<A>(
+    cx: &mut Context<A>,
+    mut base: *mut StackValue<A>,
+    pc: *const u32,
+    i: u32,
+) -> Status {
+    let td = cx.td;
+    let tab = base.offset((i >> 7 & !(!(0u32) << 8)) as isize);
+    let key = base.offset((i >> 7 + 8 + 1 & !(!(0u32) << 8)) as isize);
+    let val = (i >> 7 + 8 + 1 + 8 & !(!(0u32) << 8)) as isize;
+    let val = if (i & 1 << 7 + 8) != 0 {
+        cx.k.offset(val)
+    } else {
+        base.offset(val).cast()
+    };
+
+    // Check if table.
+    let slot = match (*tab).tt_ == 5 | 0 << 4 | 1 << 6 {
+        true => luaH_get((*tab).value_.gc.cast(), key.cast()),
+        false => null(),
+    };
+
+    if !slot.is_null() && (*slot).tt_ & 0xf != 0 {
+        let slot = slot.cast_mut();
+
+        (*slot).tt_ = (*val).tt_;
+        (*slot).value_ = (*val).value_;
+
+        if (*val).tt_ & 1 << 6 != 0 && (*(*tab).value_.gc).marked.get() & 1 << 5 != 0 {
+            if (*(*val).value_.gc).marked.is_white() {
+                (*td).hdr.global().gc.barrier_back((*tab).value_.gc);
+            }
+        }
+    } else {
+        let ci = cx.ci;
+
+        (*td).top.set(td.stack.get().add((*ci).top.get()));
+
+        cx.set_pc(pc);
+
+        if let Err(e) = luaV_finishset(td, tab.cast(), key.cast(), val, slot) {
+            return Status::error(e);
+        }
+
+        base = cx.load_base();
+    }
 
     next!(cx, base, pc, i)
 }
@@ -398,6 +449,7 @@ struct Context<'a, A> {
     ci: *mut CallInfo,
     f: &'a LuaFn<A>,
     p: *const Proto<A>,
+    k: *const UnsafeValue<A>,
     base: *mut StackValue<A>,
 }
 
