@@ -177,6 +177,8 @@
 //! Replace `NAME` with the name of function you want to see. Note that in order to see Lua source
 //! you need to set chunk name to path of Lua file.
 #![no_std]
+#![cfg_attr(unstable_feature, allow(incomplete_features))]
+#![cfg_attr(unstable_feature, feature(explicit_tail_calls))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub use self::function::*;
