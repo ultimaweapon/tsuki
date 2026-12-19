@@ -192,7 +192,8 @@ unsafe fn dispatch<A>(
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
         unhandled, // OP_CALL
         unhandled, unhandled, // OP_RETURN
-        unhandled, unhandled, unhandled, forprep, // OP_FORPREP
+        unhandled, unhandled, forloop, // OP_FORLOOP
+        forprep, // OP_FORPREP
         unhandled, unhandled, unhandled, unhandled, closure, // OP_CLOSURE
         unhandled, varargprep, // OP_VARARGPREP
         unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled, unhandled,
@@ -360,6 +361,47 @@ unsafe fn newtable<A>(
 
     // Load new base.
     let base = cx.load_base();
+
+    next!(cx, base, pc, i)
+}
+
+unsafe fn forloop<A>(
+    cx: &mut Context<A>,
+    base: *mut StackValue<A>,
+    mut pc: *const u32,
+    i: u32,
+) -> Status {
+    let ra = base.offset((i >> 7 & !(!(0u32) << 8)) as isize);
+    let step = ra.offset(2);
+
+    if (*step).tt_ == 3 | 0 << 4 {
+        let rem = ra.offset(1);
+        let v = (*rem).value_.i.cast_unsigned();
+
+        if v != 0 {
+            (*rem).value_.i = v.wrapping_sub(1).cast_signed();
+
+            // Update internal index.
+            let idx = (*ra)
+                .value_
+                .i
+                .cast_unsigned()
+                .wrapping_add((*step).value_.i.cast_unsigned())
+                .cast_signed();
+
+            (*ra).value_.i = idx;
+
+            // Update control variable.
+            let ctl = ra.offset(3);
+
+            (*ctl).tt_ = 3 | 0 << 4;
+            (*ctl).value_.i = idx;
+
+            pc = pc.offset(-((i >> 7 + 8 & !(!(0u32) << 8 + 8 + 1)) as isize));
+        }
+    } else if floatforloop(ra) {
+        pc = pc.offset(-((i >> 7 + 8 & !(!(0u32) << 8 + 8 + 1)) as isize));
+    }
 
     next!(cx, base, pc, i)
 }
